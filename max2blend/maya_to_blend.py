@@ -203,6 +203,7 @@ def convert_maya_to_blend(
     report_path: Optional[str] = None,
     kf_epsilon: float = 0.001,
     pack_textures: bool = True,
+    include_facial_rig: bool = False,
 ) -> Dict:
     # Pass 1: fast metadata + skin + anim pass (skip parsing 400+ hidden blendShape meshes)
     sc = parse_maya_ascii(input_path, parse_geometry=False, parse_anim=True, parse_skin=True)
@@ -287,10 +288,19 @@ def convert_maya_to_blend(
         total_verts += len(obj.data.vertices)
         total_faces += len(obj.data.polygons)
 
-    # Build real Armature from Maya mixamorig:* joints (preferred) or all joints
+    # Build real Armature from Mixamo body joints (+ optional facial rig joints via --facial-rig)
     joint_nodes = {n: j for n, j in sc.nodes.items() if j.node_type == "joint"}
     mix_joints = {n: j for n, j in joint_nodes.items() if n.startswith("mixamorig:")}
-    active_joints = mix_joints if mix_joints else joint_nodes
+    if include_facial_rig:
+        facial_joints = {
+            n: j
+            for n, j in joint_nodes.items()
+            if not n.startswith("PipelineFileTest_")
+            and (n.startswith("_panini_lnx_head") or n.startswith("avatar_"))
+        }
+        active_joints = {**mix_joints, **facial_joints} if mix_joints else joint_nodes
+    else:
+        active_joints = mix_joints if mix_joints else joint_nodes
 
     # Map anim curves onto target joints
     joint_curves: Dict[str, Dict[Tuple[str, int], List[float]]] = {}
@@ -392,7 +402,8 @@ def convert_maya_to_blend(
     bind_world: Dict[str, Matrix] = {}
     for name in ordered_names:
         j = active_joints[name]
-        if j.bind_pose_matrix:
+        # Use .bps only for Mixamo body joints; facial joints already sit in exact world space at frame 0
+        if j.bind_pose_matrix and name.startswith("mixamorig:"):
             bind_world[name] = yup_to_zup @ _maya_mat4_to_blender(j.bind_pose_matrix)
         else:
             bind_world[name] = tmp_empties[name].matrix_world.copy()
@@ -505,7 +516,7 @@ def convert_maya_to_blend(
             fc.keyframe_points.foreach_set("interpolation", [1] * nk); fc.update()
             total_keys += nk
 
-    # Bind meshes using exact Maya skinCluster weights + smooth neck blend
+    # Bind meshes using exact Maya skinCluster weights
     bone_set = set(ordered_names)
     bound_meshes = 0
     for tshape, obj in mesh_objs.items():
@@ -694,9 +705,10 @@ def main() -> None:
     p.add_argument("--report", default=None)
     p.add_argument("--kf-epsilon", type=float, default=0.001)
     p.add_argument("--no-pack", action="store_true")
+    p.add_argument("--facial-rig", action="store_true", help="Experimental: include secondary facial joints")
     a = p.parse_args(argv)
     convert_maya_to_blend(
-        a.input, a.output, a.textures_dir, a.preview, a.report, a.kf_epsilon, not a.no_pack
+        a.input, a.output, a.textures_dir, a.preview, a.report, a.kf_epsilon, not a.no_pack, a.facial_rig
     )
 
 
