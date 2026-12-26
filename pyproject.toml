@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "max2blend"
+version = "0.2.0"
+description = "Pure-Python Autodesk 3ds Max (.max) binary parser and Blender 5.x converter with Mixamo Armature, Skin weights, and animation support"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [{name = "methaw"}]
+keywords = ["3dsmax", "max", "blender", "blend", "converter", "ole2", "rigging", "animation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+max2blend = "max2blend.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["max2blend*"]

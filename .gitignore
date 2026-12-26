@@ -1,0 +1,25 @@
+# Output & user assets (never commit private .max/.blend/textures/renders)
+output/
+textures/
+*.max
+*.blend
+*.blend1
+*.blend2
+*.fbx
+*.tga
+*.png
+*.jpg
+*.jpeg
+*.mp4
+*.gif
+*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
