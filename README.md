@@ -14,6 +14,25 @@ Converts proprietary `.max` (OLE2 Compound File) scenes directly into clean, lig
 
 ---
 
+## Examples
+
+All images below were rendered directly in Blender 5.3.0 from `.blend` files converted by `max2blend` (without 3ds Max):
+
+### Assembled Characters (Static Bind Pose)
+| Character A | Character B |
+| --- | --- |
+| ![Character A preview](docs/images/panini_preview.png) | ![Character B preview](docs/images/pony_preview.png) |
+
+### Skinned Animation (65-bone `MixamoArmature` + Decoded 3ds Max `Skin` Weights)
+| Character A — 4-Frame Dance Strip | Character B — 4-Frame Dance Strip |
+| --- | --- |
+| ![Character A dance strip](docs/images/panini_dance_strip.png) | ![Character B dance strip](docs/images/pony_dance_strip.png) |
+
+### Smooth Neck Collar Blending Close-Up
+![Neck collar close-up strip](docs/images/neck_closeup_strip.png)
+
+---
+
 ## Requirements
 
 - **Python** `3.10+`

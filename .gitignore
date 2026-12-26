@@ -8,6 +8,7 @@ textures/
 *.fbx
 *.tga
 *.png
+!docs/images/*.png
 *.jpg
 *.jpeg
 *.mp4
