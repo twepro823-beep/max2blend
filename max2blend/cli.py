@@ -11,9 +11,25 @@ import sys
 from pathlib import Path
 
 from .max_parser import parse_max_file
+from .maya_parser import parse_maya_ascii
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
+    if args.input.lower().endswith(".ma"):
+        sc = parse_maya_ascii(args.input, parse_geometry=False, parse_anim=False, parse_skin=True)
+        print(f"File: {sc.path}")
+        print(f"Size: {sc.file_size:,} bytes")
+        print(f"Maya Version: {sc.maya_version or 'unknown'} | FPS: {sc.fps} | Linear Unit: {sc.linear_unit}")
+        print(f"Nodes: {len(sc.nodes)} ({sum(1 for n in sc.nodes.values() if n.node_type == 'joint')} joints)")
+        print(f"Meshes: {len(sc.meshes)} | SkinClusters: {len(sc.skin_clusters)} | Materials: {len(sc.materials)}")
+        print(f"File Textures: {len(sc.file_textures)}")
+        for fn, fp in sc.file_textures.items():
+            print(f"  - {fn}: {fp}")
+        print(f"\nSkinned Meshes:")
+        for sk in sorted(sc.skin_clusters.values(), key=lambda x: x.name):
+            print(f"  {sk.name:28s} -> {sk.target_shape or '?':50s} bones={len(sk.bones):3d} verts={len(sk.weights):5d}")
+        return 0
+
     mf = parse_max_file(args.input)
     sc = mf.scene
     print(f"File: {mf.path}")
@@ -87,7 +103,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
     if not blender:
         print("Error: blender executable not found in PATH. Pass --blender /path/to/blender", file=sys.stderr)
         return 1
-    export_script = Path(__file__).resolve().parent / "blender_export.py"
+    script_name = "maya_to_blend.py" if args.input.lower().endswith(".ma") else "blender_export.py"
+    export_script = Path(__file__).resolve().parent / script_name
     cmd = [
         blender,
         "--background",
@@ -107,7 +124,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         cmd += ["--preview", os.path.abspath(args.preview)]
     if args.report:
         cmd += ["--report", os.path.abspath(args.report)]
-    if args.no_helpers:
+    if args.no_helpers and not args.input.lower().endswith(".ma"):
         cmd += ["--no-helpers"]
     if args.kf_epsilon is not None:
         cmd += ["--kf-epsilon", str(args.kf_epsilon)]

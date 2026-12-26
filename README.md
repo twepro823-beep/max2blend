@@ -1,6 +1,6 @@
 # max2blend
 
-Pure-Python **Autodesk 3ds Max (`.max`)** binary parser and **Blender 5.x** converter — **zero external Python dependencies** for parsing, **no 3ds Max required**.
+Pure-Python **Autodesk 3ds Max (`.max`)** & **Maya ASCII (`.ma`)** parser and **Blender 5.x** converter — **zero external Python dependencies** for parsing, **no 3ds Max or Maya required**.
 
 Converts proprietary `.max` (OLE2 Compound File) scenes directly into clean, lightweight, ready-to-play `.blend` files with:
 - **`Editable Poly` (`MNMesh`)** and **`Editable Mesh` (`TriObject`)** geometry (quads, tris, n-gons)
@@ -30,6 +30,9 @@ All images below were rendered directly in Blender 5.3.0 from `.blend` files con
 
 ### Smooth Neck Collar Blending Close-Up
 ![Neck collar close-up strip](docs/images/neck_closeup_strip.png)
+
+### Maya ASCII (`.ma` 2018 — 378 MB / 6.9M lines → 6.7 MB `.blend` in 16s)
+![Maya Holiday preview](docs/images/holiday_preview.png)
 
 ---
 
@@ -89,7 +92,9 @@ Geometry Nodes:
 Basic conversion:
 
 ```bash
+# Convert a 3ds Max (.max) or Maya ASCII (.ma) scene (auto-detected by extension)
 max2blend convert /path/to/scene.max -o /path/to/output.blend
+max2blend convert /path/to/scene.ma  -o /path/to/output.blend
 ```
 
 Full conversion with **auto-linked textures**, **Cycles preview render**, and **JSON report**:
@@ -195,9 +200,11 @@ max2blend/
 │   ├── __init__.py
 │   ├── ole2.py              # Pure-Python OLE2 (v3/v4) Compound File reader
 │   ├── max_parser.py        # .max binary parser (geometry, Skin, hierarchy, keyframes)
+│   ├── maya_parser.py       # Streaming .ma ASCII parser (meshes, skinClusters, animCurves)
 │   ├── armature_builder.py  # Mixamo Armature builder + zero-distortion bind-pose math
-│   ├── blender_export.py    # Headless Blender 5.x scene builder & optimizer
-│   └── cli.py               # CLI entry point (inspect, dump-json, convert)
+│   ├── blender_export.py    # Headless Blender 5.x .max scene builder & optimizer
+│   ├── maya_to_blend.py     # Headless Blender 5.x .ma scene builder & optimizer
+│   └── cli.py               # Unified CLI (inspect, dump-json, convert for .max & .ma)
 ├── pyproject.toml
 ├── LICENSE
 └── README.md
