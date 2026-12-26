@@ -322,7 +322,7 @@ def convert_maya_to_blend(
         if ktv[-2] > f_max:
             f_max = ktv[-2]
 
-    # Build temporary Maya joint Empty hierarchy so Blender evaluates exact DAG transforms
+    # Build temporary Maya DAG Empty hierarchy (include ancestor transform nodes like transform1!)
     tmp_col = bpy.data.collections.new("_TmpJoints")
     scene.collection.children.link(tmp_col)
     tmp_empties: Dict[str, object] = {}
@@ -330,7 +330,17 @@ def convert_maya_to_blend(
     root_empty.rotation_euler = Euler((math.pi * 0.5, 0.0, 0.0), "XYZ")
     tmp_col.objects.link(root_empty)
 
-    for name, j in active_joints.items():
+    # Collect active joints AND any ancestor transform nodes needed for accurate world matrices
+    eval_nodes: Dict[str, MayaNode] = dict(active_joints)
+    queue = list(active_joints.keys())
+    while queue:
+        nm = queue.pop()
+        nd = sc.nodes.get(nm)
+        if nd and nd.parent and nd.parent not in eval_nodes and nd.parent in sc.nodes:
+            eval_nodes[nd.parent] = sc.nodes[nd.parent]
+            queue.append(nd.parent)
+
+    for name, j in eval_nodes.items():
         e = bpy.data.objects.new(f"_tmp_{name}", None)
         e.location = Vector(j.translate)
         # Maya joint rotation = jointOrient * rotate (XYZ Euler)
@@ -341,15 +351,29 @@ def convert_maya_to_blend(
         tmp_col.objects.link(e)
         tmp_empties[name] = e
 
-    for name, j in active_joints.items():
+    for name, j in eval_nodes.items():
         if j.parent and j.parent in tmp_empties:
             tmp_empties[name].parent = tmp_empties[j.parent]
         else:
             tmp_empties[name].parent = root_empty
 
-    # Animate temporary empties with exact Maya joint curves
-    for jname, cmap in joint_curves.items():
-        j = active_joints[jname]
+    # Animate ALL eval nodes (both active joints AND ancestor transforms!) that have animCurves
+    eval_curves: Dict[str, Dict[Tuple[str, int], List[float]]] = dict(joint_curves)
+    for ac in sc.anim_curves.values():
+        if ac.target_node and ac.target_node in eval_nodes and ac.target_node not in eval_curves:
+            mapping = _ATTR_MAP.get(ac.target_attr or "")
+            if mapping is not None and ac.ktv:
+                dp, ax = mapping
+                ktv = list(ac.ktv)
+                if dp == "rotation_euler":
+                    for k in range(1, len(ktv), 2):
+                        ktv[k] = math.radians(ktv[k])
+                eval_curves.setdefault(ac.target_node, {})[(dp, ax)] = ktv
+                if ktv[-2] > f_max:
+                    f_max = ktv[-2]
+
+    for jname, cmap in eval_curves.items():
+        j = eval_nodes[jname]
         e = tmp_empties[jname]
         jo_mat = Euler([math.radians(a) for a in j.joint_orient_deg], "XYZ").to_matrix()
         e.animation_data_create()
@@ -402,8 +426,8 @@ def convert_maya_to_blend(
     bind_world: Dict[str, Matrix] = {}
     for name in ordered_names:
         j = active_joints[name]
-        # Use .bps only for Mixamo body joints; facial joints already sit in exact world space at frame 0
-        if j.bind_pose_matrix and name.startswith("mixamorig:"):
+        # Every joint with a .bps matrix has its exact true T-pose world bind matrix!
+        if j.bind_pose_matrix:
             bind_world[name] = yup_to_zup @ _maya_mat4_to_blender(j.bind_pose_matrix)
         else:
             bind_world[name] = tmp_empties[name].matrix_world.copy()
@@ -454,6 +478,13 @@ def convert_maya_to_blend(
         except ValueError:
             pass
 
+    # For joints whose Maya parent is a non-joint transform (like Head_sk under transform1),
+    # find the closest ancestor joint so the Blender Armature hierarchy stays valid.
+    eff_parent: Dict[str, Optional[str]] = {}
+    for n in ordered_names:
+        p = active_joints[n].parent
+        eff_parent[n] = p if (p is not None and p in active_joints) else None
+
     loc_buf = {n: [[], [], []] for n in ordered_names}
     rot_buf = {n: [[], [], [], []] for n in ordered_names}
     scl_buf = {n: [[], [], []] for n in ordered_names}
@@ -465,7 +496,7 @@ def convert_maya_to_blend(
         wm = {n: tmp_empties[n].matrix_world.copy() for n in ordered_names}
         tw = {n: (wm[n] @ bind_inv[n] @ rest_local[n] if n in bind_inv else wm[n]) for n in ordered_names}
         for n in ordered_names:
-            p = active_joints[n].parent
+            p = eff_parent[n]
             if p is None or p not in tw:
                 basis = rest_local_inv[n] @ tw[n]
             else:

@@ -31,8 +31,10 @@ All images below were rendered directly in Blender 5.3.0 from `.blend` files con
 ### Smooth Neck Collar Blending Close-Up
 ![Neck collar close-up strip](docs/images/neck_closeup_strip.png)
 
-### Maya ASCII (`.ma` 2018 — 378 MB / 6.9M lines → 6.7 MB `.blend` in 16s)
-![Maya Holiday preview](docs/images/holiday_preview.png)
+### Maya ASCII (`.ma` 2018 — 378 MB / 6.9M lines → 8.4 MB `.blend`)
+| Static Preview | Facial Performance Animation (`--facial-rig`, 92 bones / 86.7k keys) |
+| --- | --- |
+| ![Maya Holiday preview](docs/images/holiday_preview.png) | ![Maya facial performance strip](docs/images/holiday_facial_strip.png) |
 
 ---
 
