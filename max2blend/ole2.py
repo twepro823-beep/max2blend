@@ -157,6 +157,13 @@ class OLE2File:
     def has_stream(self, name: str) -> bool:
         return name in self._by_name
 
+    def close(self) -> None:
+        """Release raw OLE2 buffer and FAT tables to free RAM immediately."""
+        self._data = b""
+        self._fat.clear()
+        self._ministream = None
+        self._minifat = None
+
     def read_stream(self, name: str) -> bytes:
         entry = self._by_name.get(name)
         if entry is None:

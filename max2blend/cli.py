@@ -130,6 +130,12 @@ def cmd_convert(args: argparse.Namespace) -> int:
         cmd += ["--kf-epsilon", str(args.kf_epsilon)]
     if args.no_pack:
         cmd += ["--no-pack"]
+    if args.sample_step is not None:
+        cmd += ["--sample-step", str(args.sample_step)]
+    if args.max_frames is not None:
+        cmd += ["--max-frames", str(args.max_frames)]
+    if args.facial_rig and args.input.lower().endswith(".ma"):
+        cmd += ["--facial-rig"]
     return subprocess.call(cmd)
 
 
@@ -158,6 +164,9 @@ def main() -> int:
     pc.add_argument("--no-helpers", action="store_true", help="Omit Dummy/rig helper Empty objects")
     pc.add_argument("--kf-epsilon", type=float, default=0.001, help="Keyframe decimation tolerance (0 = keep all)")
     pc.add_argument("--no-pack", action="store_true", help="Do not pack textures into .blend")
+    pc.add_argument("--facial-rig", action="store_true", help="Maya .ma: include facial rig joints")
+    pc.add_argument("--sample-step", type=int, default=1, help="Bake every Nth frame (2 = half RAM)")
+    pc.add_argument("--max-frames", type=int, default=20000, help="Auto-increase step above this frame count")
     pc.add_argument("--blender", default=None, help="Path to blender binary")
     pc.set_defaults(func=cmd_convert)
 

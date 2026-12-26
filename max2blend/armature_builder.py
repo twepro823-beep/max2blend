@@ -9,6 +9,7 @@ Empty helpers.
 
 from __future__ import annotations
 
+import gc
 from typing import Dict, List, Optional, Tuple
 
 import bpy  # type: ignore
@@ -55,6 +56,7 @@ def build_mixamo_armature(
     remove_source_empties: bool = True,
     bind_world_mats: Optional[Dict[str, Matrix]] = None,
     skinned_meshes: Optional[List[Tuple[object, object]]] = None,
+    max_frames: int = 20000,
 ) -> Optional[Tuple[object, int, int, int]]:
     """Build a real Blender Armature from existing ``mixamorig:*`` objects.
 
@@ -160,10 +162,18 @@ def build_mixamo_armature(
 
     # Sample animation frames directly from the animated Mixamo empties into PoseBone basis
     # Using exact local matrix relative to rest bone matrix guarantees zero roll/axis error!
+    # Guard against corrupt/outlier timestamps causing runaway RAM usage (e.g. 40+ GB)
     f_start = scene.frame_start
     f_end = scene.frame_end
+    span = max(0, f_end - f_start)
+    if span > max_frames:
+        auto_step = max(sample_step, (span // max_frames) + 1)
+        print(f"[max2blend] WARNING: Large frame range ({f_start}..{f_end}, {span} frames). Using step={auto_step} to cap RAM.")
+        sample_step = auto_step
     frames = list(range(f_start, f_end + 1, max(1, sample_step)))
-    if frames[-1] != f_end:
+    if not frames:
+        frames = [f_start]
+    elif frames[-1] != f_end:
         frames.append(f_end)
 
     rest_local: Dict[str, Matrix] = {
@@ -268,6 +278,14 @@ def build_mixamo_armature(
             fc.keyframe_points.foreach_set("co", dec)
             fc.update()
             total_keys += nk
+        # Free this bone's buffers immediately so peak RAM stays minimal
+        del loc_buf[name]
+        del rot_buf[name]
+        del scl_buf[name]
+    loc_buf.clear()
+    rot_buf.clear()
+    scl_buf.clear()
+    gc.collect()
 
     # Bind skinned meshes to MixamoArmature using exact 3ds Max Skin weights
     bound_meshes = 0

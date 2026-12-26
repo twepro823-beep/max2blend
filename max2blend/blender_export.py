@@ -51,6 +51,8 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--no-helpers", action="store_true", help="Skip Dummy/helper Empty objects")
     p.add_argument("--kf-epsilon", type=float, default=0.001, help="Keyframe decimation tolerance (0 = keep all)")
     p.add_argument("--no-pack", action="store_true", help="Do not pack textures into .blend")
+    p.add_argument("--sample-step", type=int, default=1, help="Bake every Nth frame (2 = half RAM)")
+    p.add_argument("--max-frames", type=int, default=20000, help="Auto-increase step above this frame count")
     return p.parse_args(argv)
 
 
@@ -379,6 +381,8 @@ def convert_max_to_blend(
     include_helpers: bool = True,
     kf_epsilon: float = 0.001,
     pack_textures: bool = True,
+    sample_step: int = 1,
+    max_frames: int = 20000,
 ) -> Dict:
     max_file: MaxFile = parse_max_file(input_path)
     sc = max_file.scene
@@ -537,11 +541,12 @@ def convert_max_to_blend(
         arm_res = build_mixamo_armature(
             armature_name="MixamoArmature",
             collection_name="Armature",
-            sample_step=1,
+            sample_step=sample_step,
             kf_epsilon=kf_epsilon,
             remove_source_empties=True,
             bind_world_mats=bind_world_mats,
             skinned_meshes=skinned_pairs,
+            max_frames=max_frames,
         )
         if arm_res is not None:
             _, armature_bones, armature_keys, bound_meshes = arm_res
@@ -684,6 +689,8 @@ def main() -> None:
         include_helpers=not args.no_helpers,
         kf_epsilon=args.kf_epsilon,
         pack_textures=not args.no_pack,
+        sample_step=args.sample_step,
+        max_frames=args.max_frames,
     )
 
 

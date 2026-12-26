@@ -8,6 +8,7 @@ Converts parsed ``MayaScene`` (joints, meshes, UVs, skinClusters, baked
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 import os
@@ -204,6 +205,8 @@ def convert_maya_to_blend(
     kf_epsilon: float = 0.001,
     pack_textures: bool = True,
     include_facial_rig: bool = False,
+    sample_step: int = 1,
+    max_frames: int = 20000,
 ) -> Dict:
     # Pass 1: fast metadata + skin + anim pass (skip parsing 400+ hidden blendShape meshes)
     sc = parse_maya_ascii(input_path, parse_geometry=False, parse_anim=True, parse_skin=True)
@@ -288,6 +291,10 @@ def convert_maya_to_blend(
         total_verts += len(obj.data.vertices)
         total_faces += len(obj.data.polygons)
 
+    # Free raw geometry pass immediately before baking animation!
+    del sc_geom
+    gc.collect()
+
     # Build real Armature from Mixamo body joints (+ optional facial rig joints via --facial-rig)
     joint_nodes = {n: j for n, j in sc.nodes.items() if j.node_type == "joint"}
     mix_joints = {n: j for n, j in joint_nodes.items() if n.startswith("mixamorig:")}
@@ -371,6 +378,10 @@ def convert_maya_to_blend(
                 eval_curves.setdefault(ac.target_node, {})[(dp, ax)] = ktv
                 if ktv[-2] > f_max:
                     f_max = ktv[-2]
+
+    # Release parsed animCurve dict immediately once copied to eval_curves
+    sc.anim_curves.clear()
+    gc.collect()
 
     for jname, cmap in eval_curves.items():
         j = eval_nodes[jname]
@@ -490,7 +501,18 @@ def convert_maya_to_blend(
     scl_buf = {n: [[], [], []] for n in ordered_names}
     prev_q: Dict[str, Optional[object]] = {n: None for n in ordered_names}
 
-    for fr in range(scene.frame_start, scene.frame_end + 1):
+    # Guard against huge/corrupt Maya frame ranges blowing up RAM
+    f_span = max(0, scene.frame_end - scene.frame_start)
+    if f_span > max_frames:
+        sample_step = max(sample_step, (f_span // max_frames) + 1)
+        print(f"[max2blend] WARNING: Large frame range ({scene.frame_start}..{scene.frame_end}). Using step={sample_step} to cap RAM.")
+    eval_frames = list(range(scene.frame_start, scene.frame_end + 1, max(1, sample_step)))
+    if not eval_frames:
+        eval_frames = [scene.frame_start]
+    elif eval_frames[-1] != scene.frame_end:
+        eval_frames.append(scene.frame_end)
+
+    for fr in eval_frames:
         scene.frame_set(fr)
         ff = float(fr)
         wm = {n: tmp_empties[n].matrix_world.copy() for n in ordered_names}
@@ -546,6 +568,13 @@ def convert_maya_to_blend(
             fc.keyframe_points.add(nk); fc.keyframe_points.foreach_set("co", dec)
             fc.keyframe_points.foreach_set("interpolation", [1] * nk); fc.update()
             total_keys += nk
+        del loc_buf[n]
+        del rot_buf[n]
+        del scl_buf[n]
+    loc_buf.clear()
+    rot_buf.clear()
+    scl_buf.clear()
+    gc.collect()
 
     # Bind meshes using exact Maya skinCluster weights
     bone_set = set(ordered_names)
@@ -737,9 +766,20 @@ def main() -> None:
     p.add_argument("--kf-epsilon", type=float, default=0.001)
     p.add_argument("--no-pack", action="store_true")
     p.add_argument("--facial-rig", action="store_true", help="Experimental: include secondary facial joints")
+    p.add_argument("--sample-step", type=int, default=1, help="Bake every Nth frame (2 = half RAM)")
+    p.add_argument("--max-frames", type=int, default=20000, help="Auto-increase step above this frame count")
     a = p.parse_args(argv)
     convert_maya_to_blend(
-        a.input, a.output, a.textures_dir, a.preview, a.report, a.kf_epsilon, not a.no_pack, a.facial_rig
+        a.input,
+        a.output,
+        a.textures_dir,
+        a.preview,
+        a.report,
+        a.kf_epsilon,
+        not a.no_pack,
+        a.facial_rig,
+        a.sample_step,
+        a.max_frames,
     )
 
 

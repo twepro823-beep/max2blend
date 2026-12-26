@@ -395,8 +395,33 @@ def _parse_editable_mesh(obj_idx: int, buf: bytes, ds: int, de: int) -> MaxMesh:
     return mesh
 
 
+def _decimate_inline(flat: List[float], eps: float = 0.0005) -> List[float]:
+    """Immediately drop redundant flat/collinear keyframes to keep RAM tiny."""
+    n = len(flat) // 2
+    if eps <= 0.0 or n <= 2:
+        return flat
+    out = [flat[0], flat[1]]
+    pt, pv = flat[0], flat[1]
+    for i in range(1, n - 1):
+        ct = flat[i * 2]
+        cv = flat[i * 2 + 1]
+        nt = flat[(i + 1) * 2]
+        nv = flat[(i + 1) * 2 + 1]
+        dt = nt - pt
+        if dt > 1e-6:
+            ip = pv + ((ct - pt) / dt) * (nv - pv)
+            if abs(cv - ip) <= eps:
+                continue
+        out.append(ct)
+        out.append(cv)
+        pt, pv = ct, cv
+    out.append(flat[-2])
+    out.append(flat[-1])
+    return out
+
+
 def _parse_bezier_float(
-    buf: bytes, ds: int, de: int, load_keys: bool = True
+    buf: bytes, ds: int, de: int, load_keys: bool = True, kf_epsilon: float = 0.0005
 ) -> Tuple[float, bool, int, List[float]]:
     """Parse a 3ds Max ``Bezier Float`` controller.
 
@@ -434,6 +459,8 @@ def _parse_bezier_float(
                             pos += 28
                         if nkeys > 0:
                             val = kf_pairs[1]
+                        if kf_epsilon > 0.0 and nkeys > 2:
+                            kf_pairs = _decimate_inline(kf_pairs, kf_epsilon)
                     else:
                         t_last = struct.unpack_from("<i", buf, cds + (nkeys - 1) * 28)[0]
                         if t_last > max_ticks:
@@ -790,6 +817,7 @@ def parse_max_file(path: str) -> MaxFile:
                     skin=skin_data,
                 )
 
+    ole.close()
     return MaxFile(
         path=path,
         file_size=os.path.getsize(path),
