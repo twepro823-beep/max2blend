@@ -21,6 +21,7 @@ classifiers = [
 
 [project.scripts]
 max2blend = "max2blend.cli:main"
+max2blend-gui = "max2blend.gui:main"
 
 [tool.setuptools.packages.find]
 include = ["max2blend*"]

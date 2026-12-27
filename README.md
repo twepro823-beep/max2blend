@@ -67,6 +67,22 @@ max2blend --help
 
 ---
 
+## Simple GUI (No Command Line Needed)
+
+`max2blend` includes a built-in Tkinter GUI that auto-detects Blender on Windows, macOS, and Linux:
+
+```bash
+max2blend gui
+# or
+max2blend-gui
+# or without installing
+python -m max2blend.gui
+```
+
+Just pick your `.max` / `.ma` file, verify the output `.blend` path, and click **Convert to .blend**.
+
+---
+
 ## Step-by-Step Tutorial
 
 ### 1. Inspect a `.max` file

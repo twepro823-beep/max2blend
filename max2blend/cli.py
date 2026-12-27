@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .gui import find_blender, launch_gui
 from .max_parser import parse_max_file
 from .maya_parser import parse_maya_ascii
 
@@ -99,7 +100,7 @@ def cmd_dump_json(args: argparse.Namespace) -> int:
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
-    blender = args.blender or shutil.which("blender")
+    blender = args.blender or find_blender()
     if not blender:
         print("Error: blender executable not found in PATH. Pass --blender /path/to/blender", file=sys.stderr)
         return 1
@@ -169,6 +170,9 @@ def main() -> int:
     pc.add_argument("--max-frames", type=int, default=20000, help="Auto-increase step above this frame count")
     pc.add_argument("--blender", default=None, help="Path to blender binary")
     pc.set_defaults(func=cmd_convert)
+
+    pg = sub.add_parser("gui", help="Open the simple Tkinter graphical interface")
+    pg.set_defaults(func=lambda _args: launch_gui())
 
     args = p.parse_args()
     return args.func(args)
