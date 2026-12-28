@@ -480,6 +480,11 @@ def convert_maya_to_blend(
         # Every joint with a .bps matrix has its exact true T-pose world bind matrix!
         if j.bind_pose_matrix:
             bind_world[name] = yup_to_zup @ _maya_mat4_to_blender(j.bind_pose_matrix)
+        elif j.parent in bind_world and j.parent in tmp_empties:
+            # Propagate parent's true bind frame to joints missing .bps (e.g. Upper_Mouth_sk)
+            # so attached meshes like teeth_top stay locked in exact alignment with the head!
+            p_local = tmp_empties[j.parent].matrix_world.inverted() @ tmp_empties[name].matrix_world
+            bind_world[name] = bind_world[j.parent] @ p_local
         else:
             bind_world[name] = tmp_empties[name].matrix_world.copy()
 
@@ -608,42 +613,51 @@ def convert_maya_to_blend(
         wm = {n: tmp_empties[n].matrix_world.copy() for n in ordered_names}
 
         # Apply live Maya follicles + constraints (pointConstraint, aimConstraint, orientConstraint)
+        # Propagate any delta transform to descendants so Jaw_01 drives Jaw_02, Lower_Mouth_sk, and Tongue!
         if live_rig.active and (joint_point_fl or joint_aim_fl or joint_orient_src):
             cur_fl = evaluate_follicle_positions(live_rig, ff) if (joint_point_fl or joint_aim_fl) else {}
-            for jn, fln in joint_point_fl.items():
-                fp = cur_fl.get(fln)
-                bp = follicle_base_pos.get(fln)
-                if fp is not None and bp is not None:
-                    d_bl = yup_r3 @ (Vector(fp) - bp)
-                    wm[jn].translation = wm[jn].translation + d_bl
-            for jn, fln in joint_aim_fl.items():
-                fp = cur_fl.get(fln)
-                bp = follicle_base_pos.get(fln)
-                if fp is not None and bp is not None:
-                    j_bl = wm[jn].translation
-                    bp_bl = yup_r3 @ bp
-                    fp_bl = yup_r3 @ Vector(fp)
-                    v0 = bp_bl - j_bl
-                    v1 = fp_bl - j_bl
-                    if v0.length > 1e-4 and v1.length > 1e-4:
-                        q_del = v0.normalized().rotation_difference(v1.normalized())
-                        m_rot = q_del.to_matrix().to_4x4()
-                        loc_p = wm[jn].translation.copy()
-                        wm[jn] = Matrix.Translation(loc_p) @ m_rot @ Matrix.Translation(-loc_p) @ wm[jn]
-            for jn, src_name in joint_orient_src.items():
-                cmap_o = orient_src_curves.get(src_name, {})
-                rx0 = sample_ktv(cmap_o[0], 0.0) if 0 in cmap_o else 0.0
-                ry0 = sample_ktv(cmap_o[1], 0.0) if 1 in cmap_o else 0.0
-                rz0 = sample_ktv(cmap_o[2], 0.0) if 2 in cmap_o else 0.0
-                rx = sample_ktv(cmap_o[0], ff) if 0 in cmap_o else 0.0
-                ry = sample_ktv(cmap_o[1], ff) if 1 in cmap_o else 0.0
-                rz = sample_ktv(cmap_o[2], ff) if 2 in cmap_o else 0.0
-                q0 = Euler((rx0, ry0, rz0), "XYZ").to_quaternion()
-                qc = Euler((rx, ry, rz), "XYZ").to_quaternion()
-                qd_maya = qc @ q0.inverted()
-                qd_bl = (yup_r3 @ qd_maya.to_matrix() @ yup_r3.inverted()).to_4x4()
-                loc_p = wm[jn].translation.copy()
-                wm[jn] = Matrix.Translation(loc_p) @ qd_bl @ Matrix.Translation(-loc_p) @ wm[jn]
+
+            def _apply_delta_recursive(jn: str, d_mat: Matrix) -> None:
+                wm[jn] = d_mat @ wm[jn]
+                for ch in children_map.get(jn, ()):
+                    _apply_delta_recursive(ch, d_mat)
+
+            for jn in ordered_names:
+                fln_pt = joint_point_fl.get(jn)
+                if fln_pt:
+                    fp = cur_fl.get(fln_pt)
+                    bp = follicle_base_pos.get(fln_pt)
+                    if fp is not None and bp is not None:
+                        d_bl = yup_r3 @ (Vector(fp) - bp)
+                        _apply_delta_recursive(jn, Matrix.Translation(d_bl))
+                fln_aim = joint_aim_fl.get(jn)
+                if fln_aim:
+                    fp = cur_fl.get(fln_aim)
+                    bp = follicle_base_pos.get(fln_aim)
+                    if fp is not None and bp is not None:
+                        j_bl = wm[jn].translation.copy()
+                        v0 = (yup_r3 @ bp) - j_bl
+                        v1 = (yup_r3 @ Vector(fp)) - j_bl
+                        if v0.length > 1e-4 and v1.length > 1e-4:
+                            q_del = v0.normalized().rotation_difference(v1.normalized())
+                            d_mat = Matrix.Translation(j_bl) @ q_del.to_matrix().to_4x4() @ Matrix.Translation(-j_bl)
+                            _apply_delta_recursive(jn, d_mat)
+                src_name = joint_orient_src.get(jn)
+                if src_name:
+                    cmap_o = orient_src_curves.get(src_name, {})
+                    rx0 = sample_ktv(cmap_o[0], 0.0) if 0 in cmap_o else 0.0
+                    ry0 = sample_ktv(cmap_o[1], 0.0) if 1 in cmap_o else 0.0
+                    rz0 = sample_ktv(cmap_o[2], 0.0) if 2 in cmap_o else 0.0
+                    rx = sample_ktv(cmap_o[0], ff) if 0 in cmap_o else 0.0
+                    ry = sample_ktv(cmap_o[1], ff) if 1 in cmap_o else 0.0
+                    rz = sample_ktv(cmap_o[2], ff) if 2 in cmap_o else 0.0
+                    q0 = Euler((rx0, ry0, rz0), "XYZ").to_quaternion()
+                    qc = Euler((rx, ry, rz), "XYZ").to_quaternion()
+                    qd_maya = qc @ q0.inverted()
+                    qd_bl = (yup_r3 @ qd_maya.to_matrix() @ yup_r3.inverted()).to_4x4()
+                    loc_p = wm[jn].translation.copy()
+                    d_mat = Matrix.Translation(loc_p) @ qd_bl @ Matrix.Translation(-loc_p)
+                    _apply_delta_recursive(jn, d_mat)
 
         tw = {n: (wm[n] @ bind_inv[n] @ rest_local[n] if n in bind_inv else wm[n]) for n in ordered_names}
         for n in ordered_names:
