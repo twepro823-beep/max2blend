@@ -399,6 +399,26 @@ def convert_maya_to_blend(
                 if ktv[-2] > f_max:
                     f_max = ktv[-2]
 
+    # Pre-check if this Maya file has live constraints/follicles driving active joints
+    from max2blend.maya_constraints import evaluate_follicle_positions, parse_maya_constraints, sample_ktv
+    orient_src_curves: Dict[str, Dict[int, List[float]]] = {}
+    live_rig = parse_maya_constraints(input_path, set(active_joints.keys()))
+    if live_rig.active:
+        print(
+            f"[max2blend] LiveConstraint solver active: "
+            f"{len(live_rig.constraints)} constraints, {len(live_rig.follicle_by_xform)} follicles."
+        )
+        for src_name in live_rig.extra_nodes_needed:
+            for ac in sc.anim_curves.values():
+                if ac.target_node == src_name and ac.ktv:
+                    mp = _ATTR_MAP.get(ac.target_attr or "")
+                    if mp and mp[0] == "rotation_euler":
+                        orient_src_curves.setdefault(src_name, {})[mp[1]] = [
+                            math.radians(v) if k % 2 == 1 else v for k, v in enumerate(ac.ktv)
+                        ]
+        if live_rig.max_frame > f_max:
+            f_max = live_rig.max_frame
+
     # Release parsed animCurve dict immediately once copied to eval_curves
     sc.anim_curves.clear()
     gc.collect()
@@ -532,10 +552,99 @@ def convert_maya_to_blend(
     elif eval_frames[-1] != scene.frame_end:
         eval_frames.append(scene.frame_end)
 
+    # Build rest-pose lookup maps for live constraint/follicle evaluation
+    yup_r3 = yup_to_zup.to_3x3()
+    follicle_base_pos: Dict[str, Vector] = {}
+    if live_rig.active and live_rig.base_verts:
+        for xf, fl in live_rig.follicle_by_xform.items():
+            if not fl.tri_verts:
+                continue
+            v0, v1, v2 = fl.tri_verts
+            p0 = live_rig.base_verts.get(v0)
+            p1 = live_rig.base_verts.get(v1)
+            p2 = live_rig.base_verts.get(v2)
+            if p0 and p1 and p2:
+                w0, w1, w2 = fl.tri_bary
+                follicle_base_pos[xf] = Vector((
+                    w0 * p0[0] + w1 * p1[0] + w2 * p2[0],
+                    w0 * p0[1] + w1 * p1[1] + w2 * p2[1],
+                    w0 * p0[2] + w1 * p1[2] + w2 * p2[2],
+                ))
+
+    def _resolve_follicle(tgt: Optional[str]) -> Optional[str]:
+        seen = set()
+        cur = tgt
+        while cur and cur not in seen:
+            seen.add(cur)
+            if cur in follicle_base_pos:
+                return cur
+            ups = live_rig.constraints_by_driven.get(cur)
+            if ups and ups[0].target:
+                cur = ups[0].target
+            else:
+                break
+        return None
+
+    joint_point_fl: Dict[str, str] = {}
+    joint_aim_fl: Dict[str, str] = {}
+    joint_orient_src: Dict[str, str] = {}
+    if live_rig.active:
+        for jn in ordered_names:
+            for c in live_rig.constraints_by_driven.get(jn, []):
+                if c.ctype == "pointConstraint":
+                    fln = _resolve_follicle(c.target)
+                    if fln:
+                        joint_point_fl[jn] = fln
+                elif c.ctype == "aimConstraint":
+                    fln = _resolve_follicle(c.target)
+                    if fln:
+                        joint_aim_fl[jn] = fln
+                elif c.ctype == "orientConstraint" and c.target in orient_src_curves:
+                    joint_orient_src[jn] = c.target
+
     for fr in eval_frames:
         scene.frame_set(fr)
         ff = float(fr)
         wm = {n: tmp_empties[n].matrix_world.copy() for n in ordered_names}
+
+        # Apply live Maya follicles + constraints (pointConstraint, aimConstraint, orientConstraint)
+        if live_rig.active and (joint_point_fl or joint_aim_fl or joint_orient_src):
+            cur_fl = evaluate_follicle_positions(live_rig, ff) if (joint_point_fl or joint_aim_fl) else {}
+            for jn, fln in joint_point_fl.items():
+                fp = cur_fl.get(fln)
+                bp = follicle_base_pos.get(fln)
+                if fp is not None and bp is not None:
+                    d_bl = yup_r3 @ (Vector(fp) - bp)
+                    wm[jn].translation = wm[jn].translation + d_bl
+            for jn, fln in joint_aim_fl.items():
+                fp = cur_fl.get(fln)
+                bp = follicle_base_pos.get(fln)
+                if fp is not None and bp is not None:
+                    j_bl = wm[jn].translation
+                    bp_bl = yup_r3 @ bp
+                    fp_bl = yup_r3 @ Vector(fp)
+                    v0 = bp_bl - j_bl
+                    v1 = fp_bl - j_bl
+                    if v0.length > 1e-4 and v1.length > 1e-4:
+                        q_del = v0.normalized().rotation_difference(v1.normalized())
+                        m_rot = q_del.to_matrix().to_4x4()
+                        loc_p = wm[jn].translation.copy()
+                        wm[jn] = Matrix.Translation(loc_p) @ m_rot @ Matrix.Translation(-loc_p) @ wm[jn]
+            for jn, src_name in joint_orient_src.items():
+                cmap_o = orient_src_curves.get(src_name, {})
+                rx0 = sample_ktv(cmap_o[0], 0.0) if 0 in cmap_o else 0.0
+                ry0 = sample_ktv(cmap_o[1], 0.0) if 1 in cmap_o else 0.0
+                rz0 = sample_ktv(cmap_o[2], 0.0) if 2 in cmap_o else 0.0
+                rx = sample_ktv(cmap_o[0], ff) if 0 in cmap_o else 0.0
+                ry = sample_ktv(cmap_o[1], ff) if 1 in cmap_o else 0.0
+                rz = sample_ktv(cmap_o[2], ff) if 2 in cmap_o else 0.0
+                q0 = Euler((rx0, ry0, rz0), "XYZ").to_quaternion()
+                qc = Euler((rx, ry, rz), "XYZ").to_quaternion()
+                qd_maya = qc @ q0.inverted()
+                qd_bl = (yup_r3 @ qd_maya.to_matrix() @ yup_r3.inverted()).to_4x4()
+                loc_p = wm[jn].translation.copy()
+                wm[jn] = Matrix.Translation(loc_p) @ qd_bl @ Matrix.Translation(-loc_p) @ wm[jn]
+
         tw = {n: (wm[n] @ bind_inv[n] @ rest_local[n] if n in bind_inv else wm[n]) for n in ordered_names}
         for n in ordered_names:
             p = eff_parent[n]
