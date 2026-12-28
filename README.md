@@ -71,6 +71,8 @@ max2blend --help
 
 `max2blend` includes a built-in Tkinter GUI that auto-detects Blender on Windows, macOS, and Linux:
 
+![max2blend GUI tutorial preview](docs/images/gui_step1_setup.png)
+
 ```bash
 max2blend gui
 # or
@@ -80,6 +82,8 @@ python -m max2blend.gui
 ```
 
 Just pick your `.max` / `.ma` file, verify the output `.blend` path, and click **Convert to .blend**.
+
+👉 **Full visual walkthrough:** [GUI Tutorial (with step-by-step images)](docs/GUI_TUTORIAL.md)
 
 ---
 
