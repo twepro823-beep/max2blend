@@ -349,11 +349,31 @@ def convert_maya_to_blend(
 
     for name, j in eval_nodes.items():
         e = bpy.data.objects.new(f"_tmp_{name}", None)
-        e.location = Vector(j.translate)
+        loc = Vector(j.translate)
         # Maya joint rotation = jointOrient * rotate (XYZ Euler)
         jo = Euler([math.radians(a) for a in j.joint_orient_deg], "XYZ").to_matrix()
         rt = Euler([math.radians(a) for a in j.rotate_deg], "XYZ").to_matrix()
-        e.rotation_euler = (jo @ rt).to_euler("XYZ")
+        rot_eul = (jo @ rt).to_euler("XYZ")
+        # LiveConstraint .ma files save .t=(0,0,0) on point/parent-constrained joints,
+        # wiping out their bind offset; fall back to local bind-pose translation (.bps)
+        # when no location animCurve drives the joint so the face never collapses inward.
+        cmap = joint_curves.get(name)
+        has_loc_anim = bool(cmap and any(dp == "location" for dp, _ in cmap))
+        if (
+            j.bind_pose_matrix
+            and j.parent
+            and not has_loc_anim
+            and loc.length < 1e-6
+        ):
+            pnode = sc.nodes.get(j.parent)
+            if pnode and pnode.bind_pose_matrix:
+                local_bps = (
+                    _maya_mat4_to_blender(pnode.bind_pose_matrix).inverted()
+                    @ _maya_mat4_to_blender(j.bind_pose_matrix)
+                )
+                loc = local_bps.to_translation()
+        e.location = loc
+        e.rotation_euler = rot_eul
         e.scale = Vector(j.scale)
         tmp_col.objects.link(e)
         tmp_empties[name] = e
