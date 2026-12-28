@@ -613,7 +613,11 @@ def convert_maya_to_blend(
         wm = {n: tmp_empties[n].matrix_world.copy() for n in ordered_names}
 
         # Apply live Maya follicles + constraints (pointConstraint, aimConstraint, orientConstraint)
-        # Propagate any delta transform to descendants so Jaw_01 drives Jaw_02, Lower_Mouth_sk, and Tongue!
+        # Key Maya semantics:
+        #   * pointConstraint overrides WORLD position (rest_world + follicle_delta),
+        #     so children of Jaw_01 (lower lip & mouth corners) are NOT double-moved!
+        #   * aimConstraint computes vectors in the SAME Maya space (bind_pose_matrix[12:15])
+        #     so eyelids and Jaw_01 never pick up a 20deg coordinate-frame skew.
         if live_rig.active and (joint_point_fl or joint_aim_fl or joint_orient_src):
             cur_fl = evaluate_follicle_positions(live_rig, ff) if (joint_point_fl or joint_aim_fl) else {}
 
@@ -629,18 +633,26 @@ def convert_maya_to_blend(
                     bp = follicle_base_pos.get(fln_pt)
                     if fp is not None and bp is not None:
                         d_bl = yup_r3 @ (Vector(fp) - bp)
-                        _apply_delta_recursive(jn, Matrix.Translation(d_bl))
+                        # World-space override relative to parent-unmodified pose
+                        target_pos = tmp_empties[jn].matrix_world.translation + d_bl
+                        _apply_delta_recursive(jn, Matrix.Translation(target_pos - wm[jn].translation))
                 fln_aim = joint_aim_fl.get(jn)
                 if fln_aim:
                     fp = cur_fl.get(fln_aim)
                     bp = follicle_base_pos.get(fln_aim)
                     if fp is not None and bp is not None:
-                        j_bl = wm[jn].translation.copy()
-                        v0 = (yup_r3 @ bp) - j_bl
-                        v1 = (yup_r3 @ Vector(fp)) - j_bl
+                        j_node = active_joints[jn]
+                        if j_node.bind_pose_matrix:
+                            j_maya = Vector(j_node.bind_pose_matrix[12:15])
+                        else:
+                            j_maya = yup_r3.inverted() @ wm[jn].translation
+                        v0 = bp - j_maya
+                        v1 = Vector(fp) - j_maya
                         if v0.length > 1e-4 and v1.length > 1e-4:
-                            q_del = v0.normalized().rotation_difference(v1.normalized())
-                            d_mat = Matrix.Translation(j_bl) @ q_del.to_matrix().to_4x4() @ Matrix.Translation(-j_bl)
+                            q_maya = v0.normalized().rotation_difference(v1.normalized())
+                            qd_bl = (yup_r3 @ q_maya.to_matrix() @ yup_r3.inverted()).to_4x4()
+                            j_bl = wm[jn].translation.copy()
+                            d_mat = Matrix.Translation(j_bl) @ qd_bl @ Matrix.Translation(-j_bl)
                             _apply_delta_recursive(jn, d_mat)
                 src_name = joint_orient_src.get(jn)
                 if src_name:
